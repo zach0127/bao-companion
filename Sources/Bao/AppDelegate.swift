@@ -2,7 +2,7 @@ import AppKit
 import SceneKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var panel: NSPanel!
+    private var panel: BaoPanel!
     private var view: CompanionView!
     private var label: NSTextField!
     private let character = Character()
@@ -17,9 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case small, medium, large
         var dims: NSSize {
             switch self {
-            case .small: return NSSize(width: 180, height: 200)
-            case .medium: return NSSize(width: 240, height: 266)
-            case .large: return NSSize(width: 330, height: 366)
+            case .small: return NSSize(width: 190, height: 212)
+            case .medium: return NSSize(width: 260, height: 290)
+            case .large: return NSSize(width: 340, height: 380)
             }
         }
     }
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let frame = NSRect(x: screen.maxX - dims.width - 40, y: screen.minY + 40, width: dims.width, height: dims.height)
 
-        panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = BaoPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.preferredFramesPerSecond = 60
         view.character = character
         view.contextMenu = menu
+        view.onDragEnded = { [weak self] in self?.snapToEdge(animated: true) }
         container.addSubview(view)
 
         label = NSTextField(labelWithString: "")
@@ -99,6 +100,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         panel.contentView = container
         panel.orderFrontRegardless()
+
+        if let raw = UserDefaults.standard.string(forKey: "cling"), let edge = ScreenEdge(rawValue: raw) {
+            character.cling(to: edge, animated: false)
+        }
+    }
+
+    // MARK: Edge clinging
+
+    /// Projects a scene point to screen coordinates (y up).
+    private func screenPoint(ofWorld p: SCNVector3) -> NSPoint {
+        var v = view.projectPoint(p)
+        // Guard against a flipped projection: a point higher in the scene must be higher on screen.
+        let o = view.projectPoint(vec(0, 0, 0)), up = view.projectPoint(vec(0, 1, 0))
+        if up.y < o.y { v.y = view.bounds.height - v.y }
+        let f = panel.frame
+        return NSPoint(x: f.minX + v.x, y: f.minY + v.y)
+    }
+
+    private func pointsPerUnit() -> CGFloat {
+        let a = view.projectPoint(vec(0, 0, 0)), b = view.projectPoint(vec(1, 0, 0))
+        return max(1, abs(b.x - a.x))
+    }
+
+    /// After a drop: if Bao is near a screen edge, grip that edge, facing in from it.
+    private func snapToEdge(animated: Bool) {
+        let c = screenPoint(ofWorld: character.pose.presentation.convertPosition(vec(0, 0.45, 0), to: nil))
+        let screen = NSScreen.screens.first { $0.frame.contains(c) } ?? panel.screen ?? NSScreen.main
+        guard let screen else { return }
+        let vf = screen.visibleFrame
+        let ppu = pointsPerUnit()
+        let dists: [(ScreenEdge, CGFloat)] = [
+            (.left, c.x - vf.minX), (.right, vf.maxX - c.x),
+            (.bottom, c.y - vf.minY), (.top, vf.maxY - c.y),
+        ]
+        let best = dists.min { $0.1 < $1.1 }!
+        guard best.1 < 0.95 * ppu else {
+            if character.clingEdge != nil { character.cling(to: nil) }
+            UserDefaults.standard.removeObject(forKey: "cling")
+            panel.saveFrame(usingName: "BaoWindow")
+            return
+        }
+        let edge = best.0
+        character.cling(to: edge, animated: animated)
+        UserDefaults.standard.set(edge.rawValue, forKey: "cling")
+
+        // Where the paws will be once rotated, in window coordinates.
+        let a = Character.poseAngle(edge)
+        let g = Character.gripPoint
+        let gw = vec(g.x * cos(a) - g.y * sin(a), g.x * sin(a) + g.y * cos(a), g.z)
+        let gs = screenPoint(ofWorld: gw)
+        let gp = NSPoint(x: gs.x - panel.frame.minX, y: gs.y - panel.frame.minY)
+
+        let m = 1.1 * ppu
+        var f = panel.frame
+        switch edge {
+        case .left, .right:
+            let x = edge == .left ? vf.minX : vf.maxX
+            let y = min(max(c.y, vf.minY + m), vf.maxY - m)
+            f.origin = NSPoint(x: x - gp.x, y: y - gp.y)
+        case .top, .bottom:
+            let y = edge == .bottom ? vf.minY : vf.maxY
+            let x = min(max(c.x, vf.minX + m), vf.maxX - m)
+            f.origin = NSPoint(x: x - gp.x, y: y - gp.y)
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.25
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(f, display: true)
+            }, completionHandler: { [weak self] in self?.panel.saveFrame(usingName: "BaoWindow") })
+        } else {
+            panel.setFrame(f, display: true)
+            panel.saveFrame(usingName: "BaoWindow")
+        }
     }
 
     private func layoutLabel() {
@@ -264,6 +339,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setFrame(f, display: true)
         layoutLabel()
         panel.saveFrame(usingName: "BaoWindow")
+        if character.clingEdge != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.snapToEdge(animated: false) }
+        }
         updateMenuState()
     }
 

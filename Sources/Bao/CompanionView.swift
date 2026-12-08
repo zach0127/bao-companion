@@ -5,6 +5,7 @@ import SceneKit
 final class CompanionView: SCNView {
     weak var character: Character?
     var contextMenu: NSMenu?
+    var onDragEnded: (() -> Void)?
 
     private var dragStart = NSPoint.zero
     private var windowStart = NSPoint.zero
@@ -40,7 +41,7 @@ final class CompanionView: SCNView {
         isDragging = false
         if dragged {
             character?.endDrag()
-            window?.saveFrame(usingName: "BaoWindow")
+            onDragEnded?()
         } else if event.clickCount >= 2 {
             character?.spin()
         } else {
@@ -66,4 +67,10 @@ final class CompanionView: SCNView {
         ])
         return !hits.isEmpty
     }
+}
+
+/// Borderless panel that may sit partly off-screen (needed for edge clinging).
+final class BaoPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override var canBecomeKey: Bool { false }
 }
