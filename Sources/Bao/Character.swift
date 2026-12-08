@@ -709,7 +709,6 @@ final class Character {
             ray.eulerAngles.z = a - .pi / 2
             sun.addChildNode(ray)
         }
-        sun.position = vec(1.55, 2.6, -0.8)
         sun.runAction(.repeatForever(.rotateBy(x: 0, y: 0, z: -.pi * 2, duration: 12)))
         let pulse = SCNAction.sequence([.scale(to: 1.08, duration: 1.2), .scale(to: 1.0, duration: 1.2)])
         pulse.timingMode = .easeInEaseOut
@@ -875,20 +874,19 @@ final class Character {
     private func buildNight() {
         sleepy = true
         let cap = SCNNode()
-        let coneGeo = SCNCone(topRadius: 0.02, bottomRadius: 0.74, height: 1.1)
+        let coneGeo = SCNCone(topRadius: 0.02, bottomRadius: 0.72, height: 0.9)
         coneGeo.firstMaterial = Felt.material(0x7C8CE0, tiling: 3)
         let cone = SCNNode(geometry: coneGeo)
-        cone.position = vec(0.15, 0.98, -0.03)
-        cone.eulerAngles.z = -0.5
+        cone.position = vec(0.2, 0.88, -0.03)
+        cone.eulerAngles.z = -0.85      // droops to the side, so the tip stays in frame when hanging
         let pom = feltBall(0.15, 0xFFF0C0, tiling: 1)
-        pom.position = vec(0, 0.57, 0)
+        pom.position = vec(0, 0.47, 0)
         cone.addChildNode(pom)
         cap.addChildNode(cone)
         cap.addChildNode(brim(0xF4EEE6))
         headWear.addChildNode(cap)
 
         let moon = sphereNode(0.26, NSColor(hex: 0xFFF1B0), emission: NSColor(hex: 0x9A8A40))
-        moon.position = vec(-1.55, 2.6, -0.8)
         addSky(moon, at: vec(-1.55, 2.6, -0.8))
         let stars: [(CGFloat, CGFloat)] = [(-0.8, 3.0), (1.3, 2.8), (1.7, 1.9), (-1.8, 1.6)]
         for (i, (x, y)) in stars.enumerated() {
