@@ -46,11 +46,13 @@ final class Character {
     var dragging = false
 
     private var look = CGPoint.zero
+    /// Sun, moon, clouds and stars, with their positions for Bao standing upright.
+    private var sky: [(holder: SCNNode, home: SCNVector3)] = []
     private var lookOverride: (CGPoint, Date)?
     private var dragLean: CGFloat = 0
 
     /// Where the paws grip the screen edge, in `pose` space before rotation.
-    static let gripPoint = SCNVector3(0, 0.36, 0.5)
+    static let gripPoint = SCNVector3(0, 0.25, 0.5)
 
     static func poseAngle(_ edge: ScreenEdge?) -> CGFloat {
         switch edge {
@@ -526,9 +528,56 @@ final class Character {
             pose.eulerAngles = vec(0, 0, a)
         }
         applyArmPose(animated: animated)
+        layoutSky(animated: animated)
         if edge != nil && animated {
             squash.runAction(squashBounce(), forKey: "squash")
             happyEyes(0.5)
+        }
+    }
+
+    /// Direction pointing away from the gripped edge, into the screen.
+    private var inward: CGPoint {
+        switch clingEdge {
+        case .left: return CGPoint(x: 1, y: 0)
+        case .right: return CGPoint(x: -1, y: 0)
+        case .top: return CGPoint(x: 0, y: -1)
+        case .bottom, .none: return CGPoint(x: 0, y: 1)
+        }
+    }
+
+    private func addSky(_ node: SCNNode, at home: SCNVector3) {
+        let holder = SCNNode()
+        holder.position = Character.skyPosition(home, clingEdge)
+        holder.addChildNode(node)
+        effects.addChildNode(holder)
+        sky.append((holder, home))
+    }
+
+    /// Keeps the sun, moon, clouds and stars on the visible side of the screen edge Bao is gripping.
+    static func skyPosition(_ p: SCNVector3, _ edge: ScreenEdge?) -> SCNVector3 {
+        switch edge {
+        case .bottom, .none:
+            return p
+        case .left:
+            return vec(0.6 + (p.x + 1.8) * 0.45, p.y - 0.3, p.z)
+        case .right:
+            return vec(-(0.6 + (p.x + 1.8) * 0.45), p.y - 0.3, p.z)
+        case .top:
+            let side: CGFloat = p.x >= 0 ? 1 : -1
+            return vec(side * (1.75 + abs(p.x) * 0.3), -0.7 - (p.y - 1.6) * 0.6, p.z)
+        }
+    }
+
+    private func layoutSky(animated: Bool) {
+        for (holder, home) in sky {
+            let target = Character.skyPosition(home, clingEdge)
+            if animated {
+                let m = SCNAction.move(to: target, duration: 0.35)
+                m.timingMode = .easeInEaseOut
+                holder.runAction(m)
+            } else {
+                holder.position = target
+            }
         }
     }
 
@@ -561,12 +610,13 @@ final class Character {
         let n = SCNNode(geometry: shape)
         n.scale = vec(0.4, 0.4, 0.4)
         let hp = head.presentation.worldPosition
-        let x = hp.x + CGFloat.random(in: -0.8...0.8)
-        n.position = vec(x, hp.y + 0.2, 1.0)
+        let d = inward
+        let spread = CGFloat.random(in: -0.8...0.8)
+        n.position = vec(hp.x + d.x * 0.2 + d.y * spread, hp.y + d.y * 0.2 + d.x * spread, 1.0)
         scene.rootNode.addChildNode(n)
         n.runAction(.sequence([
             .group([
-                .moveBy(x: (x - hp.x) * 0.4, y: 1.2, z: 0, duration: 1.1),
+                .moveBy(x: d.x * 1.2 + d.y * spread * 0.4, y: d.y * 1.2 + d.x * spread * 0.4, z: 0, duration: 1.1),
                 .sequence([.wait(duration: 0.6), .fadeOut(duration: 0.5)]),
                 .rotateBy(x: 0, y: CGFloat.random(in: -1...1), z: 0, duration: 1.1),
             ]),
@@ -582,12 +632,13 @@ final class Character {
         let n = SCNNode(geometry: text)
         let hp = head.presentation.worldPosition
         n.scale = vec(0.035, 0.035, 0.035)
-        n.position = vec(hp.x + 0.6, hp.y + 0.2, 0.8)
+        let d = inward
+        n.position = vec(hp.x + d.y * 0.6 + d.x * 0.2, hp.y + d.x * 0.6 + d.y * 0.2, 0.8)
         n.opacity = 0
         effects.addChildNode(n)
         n.runAction(.sequence([
             .group([
-                .moveBy(x: 0.5, y: 1.0, z: 0, duration: 2.2),
+                .moveBy(x: d.x * 1.0 + d.y * 0.5, y: d.y * 1.0 + d.x * 0.5, z: 0, duration: 2.2),
                 .scale(to: 0.06, duration: 2.2),
                 .sequence([.fadeIn(duration: 0.4), .wait(duration: 1.2), .fadeOut(duration: 0.6)]),
             ]),
@@ -605,6 +656,7 @@ final class Character {
         effects.childNodes.forEach { $0.removeFromParentNode() }
         flashLight.light?.intensity = 0
         sleepy = false
+        sky.removeAll()
 
         switch kind {
         case .sunny: buildSunny()
@@ -620,7 +672,7 @@ final class Character {
     }
 
     private func brim(_ hex: UInt32) -> SCNNode {
-        let t = SCNTorus(ringRadius: 0.74, pipeRadius: 0.11)
+        let t = SCNTorus(ringRadius: 0.7, pipeRadius: 0.1)
         t.ringSegmentCount = 64
         t.firstMaterial = Felt.material(hex, tiling: 6)
         let n = SCNNode(geometry: t)
@@ -662,11 +714,11 @@ final class Character {
         let pulse = SCNAction.sequence([.scale(to: 1.08, duration: 1.2), .scale(to: 1.0, duration: 1.2)])
         pulse.timingMode = .easeInEaseOut
         core.runAction(.repeatForever(pulse))
-        effects.addChildNode(sun)
+        addSky(sun, at: vec(1.55, 2.6, -0.8))
     }
 
     @discardableResult
-    private func buildCloud(dark: Bool) -> SCNNode {
+    private func buildCloud(dark: Bool, at home: SCNVector3 = vec(0.1, 2.75, -0.4)) -> SCNNode {
         let cloud = SCNNode()
         let hex: UInt32 = dark ? 0x8C93A6 : 0xF4F5F8
         let puffs: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
@@ -679,14 +731,13 @@ final class Character {
             cloud.addChildNode(p)
         }
         cloud.scale = vec(0.85, 0.75, 0.75)
-        cloud.position = vec(0.1, 2.75, -0.4)
         let drift = SCNAction.sequence([
             .moveBy(x: 0.35, y: 0.05, z: 0, duration: 2.5),
             .moveBy(x: -0.35, y: -0.05, z: 0, duration: 2.5),
         ])
         drift.timingMode = .easeInEaseOut
         cloud.runAction(.repeatForever(drift))
-        effects.addChildNode(cloud)
+        addSky(cloud, at: home)
         return cloud
     }
 
@@ -745,7 +796,7 @@ final class Character {
 
     private func addRain(rate: CGFloat) {
         let emitter = SCNNode()
-        emitter.position = vec(0, 3.5, 0)
+        emitter.position = vec(0, 3.5, -0.6)   // mostly behind Bao, so drops don't fall across the face
         emitter.addParticleSystem(rainSystem(rate: rate))
         effects.addChildNode(emitter)
     }
@@ -789,8 +840,7 @@ final class Character {
 
     private func buildStorm() {
         buildUmbrella()
-        let cloud = buildCloud(dark: true)
-        cloud.position = vec(-0.5, 2.9, -1.0)
+        let cloud = buildCloud(dark: true, at: vec(-0.5, 2.9, -1.0))
         addRain(rate: 260)
 
         let bolt = SCNNode(geometry: SCNShape(path: boltPath(), extrusionDepth: 0.06))
@@ -839,15 +889,14 @@ final class Character {
 
         let moon = sphereNode(0.26, NSColor(hex: 0xFFF1B0), emission: NSColor(hex: 0x9A8A40))
         moon.position = vec(-1.55, 2.6, -0.8)
-        effects.addChildNode(moon)
+        addSky(moon, at: vec(-1.55, 2.6, -0.8))
         let stars: [(CGFloat, CGFloat)] = [(-0.8, 3.0), (1.3, 2.8), (1.7, 1.9), (-1.8, 1.6)]
         for (i, (x, y)) in stars.enumerated() {
             let s = sphereNode(0.045, NSColor(hex: 0xFFF6D0), emission: NSColor(hex: 0xFFF6D0))
-            s.position = vec(x, y, -0.5)
             let tw = SCNAction.sequence([.fadeOpacity(to: 0.2, duration: 0.8 + Double(i) * 0.2),
                                          .fadeOpacity(to: 1, duration: 0.8 + Double(i) * 0.2)])
             s.runAction(.repeatForever(tw))
-            effects.addChildNode(s)
+            addSky(s, at: vec(x, y, -0.5))
         }
         effects.runAction(.repeatForever(.sequence([
             .wait(duration: 1.4),
